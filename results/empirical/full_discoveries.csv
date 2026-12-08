@@ -1,0 +1,9 @@
+statistic,BH,Storey-BH,BY,Bonferroni,Holm,|t|>3
+naive mean,119,152,96,69,72,86
+Huber mean,119,151,99,69,72,88
+OLS alpha: CAPM,129,149,114,93,99,110
+OLS alpha: FF6,123,142,105,77,84,98
+Farm observed: FF6,123,141,105,77,84,98
+PCA-adjusted (latent),95,113,76,62,64,71
+FarmTest (latent),90,115,67,54,55,65
+FarmTest (residual scale),88,112,68,54,55,65

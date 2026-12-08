@@ -1,0 +1,8 @@
+{
+  "p": 158,
+  "n_disc": 360,
+  "n_hold": 252,
+  "holdout_share_mean_t_gt_1_96": 0.2848101265822785,
+  "holdout_share_ff6_t_gt_1_96": 0.3924050632911392,
+  "K_hat_disc": 3
+}
