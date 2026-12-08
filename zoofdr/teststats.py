@@ -30,6 +30,7 @@ import numpy as np
 
 from .factors import eigenvalue_ratio_k, pca_loadings
 from .huber import adaptive_huber_mean, huber_regression, huber_sandwich_variance, robust_covariance
+from .skew import bootstrap_quantile_skewness_var, hall_transform, james_stein, moment_skewness, quantile_skewness
 
 __all__ = [
     "StatResult",
@@ -38,6 +39,7 @@ __all__ = [
     "ols_alpha_t",
     "farm_observed",
     "pca_adjusted_t",
+    "sa_farm_latent",
     "farm_latent",
     "residual_variance",
 ]
@@ -192,6 +194,7 @@ def _factor_adjust(
             "eigvals": eigvals,
             "fbar": fbar,
             "loadings": B,
+            "factor_realisations": g,
             "explained_share": float(pos[:K_hat].sum() / pos.sum()) if K_hat else 0.0,
         },
     )
@@ -230,3 +233,81 @@ def farm_latent(
     if scale not in ("sandwich", "residual"):
         raise ValueError(f"unknown scale {scale!r}")
     return _factor_adjust(X, mu, Sigma, K, kmax, robust=True, method="farm-latent", scale=scale)
+
+
+def sa_farm_latent(
+    X: np.ndarray,
+    K: int | None = None,
+    kmax: int = 10,
+    cov_method: str = "shrink",
+    delta: float = 0.15,
+    n_boot: int = 100,
+    rng: np.random.Generator | None = None,
+) -> StatResult:
+    """SA-FarmTest: skew-adaptive factor-adjusted robust test (this project).
+
+    Starts from FarmTest (de-factored Huber mean, sandwich scale). For each
+    asset it then asks whether the de-factored noise is genuinely asymmetric,
+    using a detector that symmetric heavy tails and outliers cannot fool:
+
+    1. octile skewness of the de-factored residuals, James-Stein shrunk
+       across assets with bootstrap sampling variances;
+    2. if ``|shrunk octile skewness| > delta`` the asset is *flagged*: its
+       Huber statistic, which would test a pseudo-location rather than the
+       mean, is replaced by the de-factored *mean* statistic, passed
+       through Hall's monotone skewness correction with a moment skewness
+       that is itself James-Stein shrunk across assets;
+    3. unflagged assets keep the efficient Huber statistic.
+
+    Under symmetric noise nothing is flagged and the test reduces exactly to
+    FarmTest. ``delta = 0.15`` was chosen on the simulation grid; the study
+    reports the flag rates and the sensitivity.
+    """
+    X = _check(X)
+    n, p = X.shape
+    base = farm_latent(X, K=K, kmax=kmax, cov_method=cov_method, scale="sandwich")
+    B = base.extras["loadings"]
+    g = base.extras["factor_realisations"]
+    K_hat = base.extras["K"]
+    Y = X - g @ B.T  # de-factored series
+
+    # mean-based factor-adjusted statistic on the de-factored data
+    ybar = Y.mean(0)
+    if K_hat > 0:
+        fbar = huber_regression(ybar, B)
+        S_f = np.atleast_2d(np.cov(g, rowvar=False))
+        inflation = 1.0 + float(fbar @ np.linalg.solve(S_f, fbar))
+    else:
+        fbar = np.zeros(0)
+        inflation = 1.0
+    alpha_mean = ybar - B @ fbar
+    resid = Y - ybar
+    se_mean = np.sqrt(inflation * residual_variance(resid, K_hat + 1) / n)
+    T_mean = alpha_mean / se_mean
+
+    # robust asymmetry detector
+    rng = np.random.default_rng(0) if rng is None else rng
+    q = quantile_skewness(resid)
+    q_shrunk, w_q = james_stein(q, bootstrap_quantile_skewness_var(resid, n_boot=n_boot, rng=rng))
+    flag = np.abs(q_shrunk) > delta
+
+    gamma, gamma_var = moment_skewness(resid)
+    gamma_shrunk, w_g = james_stein(gamma, gamma_var)
+    T_corrected = hall_transform(T_mean, gamma_shrunk, n)
+
+    T = np.where(flag, T_corrected, base.T)
+    estimate = np.where(flag, alpha_mean, base.estimate)
+    se = np.where(flag, se_mean, base.se)
+    extras = dict(base.extras)
+    extras.update(
+        flagged=flag,
+        n_flagged=int(flag.sum()),
+        octile_skew=q,
+        octile_skew_shrunk=q_shrunk,
+        js_weight_octile=w_q,
+        moment_skew_shrunk=gamma_shrunk,
+        js_weight_moment=w_g,
+        T_huber=base.T,
+        T_mean_hall=T_corrected,
+    )
+    return StatResult(T, estimate, se, "sa-farm-latent", extras)

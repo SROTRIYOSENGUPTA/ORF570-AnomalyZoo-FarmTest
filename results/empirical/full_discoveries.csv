@@ -7,3 +7,4 @@ Farm observed: FF6,123,141,105,77,84,98
 PCA-adjusted (latent),95,113,76,62,64,71
 FarmTest (latent),90,115,67,54,55,65
 FarmTest (residual scale),88,112,68,54,55,65
+SA-FarmTest,90,115,67,54,55,65

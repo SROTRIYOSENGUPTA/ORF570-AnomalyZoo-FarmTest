@@ -73,3 +73,35 @@ def test_huber_sandwich_equals_variance_for_large_tau():
     r = np.random.default_rng(15).standard_normal((500, 2))
     r -= r.mean(0)
     assert np.allclose(huber_sandwich_variance(r, 1e9, 1), r.var(0, ddof=1))
+
+
+def test_sa_farm_reduces_to_farmtest_under_symmetry():
+    from zoofdr.teststats import sa_farm_latent
+
+    for noise in ("gaussian", "t3", "contaminated"):
+        d = simulate(120, 200, "pricing", noise, rng=np.random.default_rng(20))
+        sa = sa_farm_latent(d.X, K=3)
+        assert sa.extras["n_flagged"] == 0, noise
+        assert np.allclose(sa.T, farm_latent(d.X, K=3).T)
+
+
+def test_sa_farm_fixes_skewed_noise():
+    from zoofdr.multitest import apply_procedure, fdp_and_power
+    from zoofdr.teststats import sa_farm_latent
+
+    fdr_sa, fdr_farm = [], []
+    for r in range(6):
+        d = simulate(360, 400, "pricing", "lognormal", rng=np.random.default_rng(30 + r))
+        sa = sa_farm_latent(d.X, K=3)
+        assert sa.extras["n_flagged"] == 400
+        fdr_sa.append(fdp_and_power(apply_procedure("BH", sa.T), d.nonnull)[0])
+        fdr_farm.append(fdp_and_power(apply_procedure("BH", farm_latent(d.X, K=3).T), d.nonnull)[0])
+    assert np.mean(fdr_sa) < 0.1 < np.mean(fdr_farm)
+
+
+def test_sa_farm_flags_per_asset_in_mixed_panel():
+    from zoofdr.teststats import sa_farm_latent
+
+    d = simulate(360, 300, "dependence", "mixed", rng=np.random.default_rng(40))
+    sa = sa_farm_latent(d.X, K=3)
+    assert 0.5 < sa.extras["n_flagged"] / 300 < 0.85  # two thirds are skewed

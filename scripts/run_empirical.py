@@ -35,6 +35,7 @@ from zoofdr.teststats import (  # noqa: E402
     naive_t,
     ols_alpha_t,
     pca_adjusted_t,
+    sa_farm_latent,
 )
 
 FF6 = ["Mkt-RF", "SMB", "HML", "RMW", "CMA", "Mom"]
@@ -54,6 +55,7 @@ def compute_stats(X: np.ndarray, F: pd.DataFrame, cov: str, K: int | None = None
         "PCA-adjusted (latent)": pca_adjusted_t(X, K=K),
         "FarmTest (latent)": farm_latent(X, K=K, cov_method=cov),
         "FarmTest (residual scale)": farm_latent(X, K=K, cov_method=cov, scale="residual"),
+        "SA-FarmTest": sa_farm_latent(X, K=K, cov_method=cov),
     }
 
 
@@ -90,6 +92,11 @@ def full_sample(wide, doc, fac, cov):
     per.to_csv(OUT / "full_per_signal.csv")
 
     lat = res["FarmTest (latent)"]
+    sa = res["SA-FarmTest"]
+    per["octile_skew_resid"] = sa.extras["octile_skew"]
+    per["octile_skew_shrunk"] = sa.extras["octile_skew_shrunk"]
+    per["SA_flagged"] = sa.extras["flagged"]
+    per.to_csv(OUT / "full_per_signal.csv")
     k_rows = []
     for K in range(0, 11):
         rl = farm_latent(X, K=K, cov_method=cov)
@@ -110,6 +117,10 @@ def full_sample(wide, doc, fac, cov):
         median_excess_kurtosis=float(np.median(per["excess_kurtosis"])),
         share_kurtosis_gt_3=float(np.mean(per["excess_kurtosis"] > 3)),
         median_abs_skew=float(np.median(np.abs(per["skew"]))),
+        sa_n_flagged=sa.extras["n_flagged"],
+        sa_flagged=[str(x) for x in per.index[per["SA_flagged"]]],
+        sa_js_weight_octile=sa.extras["js_weight_octile"],
+        median_abs_octile_skew_resid=float(np.median(np.abs(sa.extras["octile_skew"]))),
         cov_method=cov,
     )
     with open(OUT / "full_summary.json", "w") as fh:
@@ -184,7 +195,7 @@ def holdout(wide, fac, cov, disc=("1975-01", "2004-12"), hold=("2005-01", "2025-
     # all-anomaly benchmark: every signal, signed by its discovery-period mean
     all_port = (Xh * np.sign(naive_t(Xd).T)).mean(1)
     tests = []
-    for a_name in ("FarmTest (latent)", "PCA-adjusted (latent)"):
+    for a_name in ("SA-FarmTest", "FarmTest (latent)", "PCA-adjusted (latent)"):
         for b_name, b in [("naive mean", ports["naive mean"]), ("OLS alpha: FF6", ports["OLS alpha: FF6"]),
                           ("all anomalies", all_port)]:
             obs, lo, hi, pval = bootstrap_sharpe_diff(ports[a_name], b)
@@ -236,7 +247,7 @@ def holdout_splits(wide, fac, cov, last_disc_years=(1994, 1999, 2004, 2009)):
                              replicate_not=float(rep[~D].mean()) if (~D).any() else np.nan,
                              holdout_sharpe=sharpe(ports[m]) if m in ports else np.nan,
                              holdout_mean=float(ports[m].mean()) if m in ports else np.nan))
-        for m in ("FarmTest (latent)", "PCA-adjusted (latent)"):
+        for m in ("SA-FarmTest", "FarmTest (latent)", "PCA-adjusted (latent)"):
             if m in ports and "naive mean" in ports:
                 obs, lo, hi, pval = bootstrap_sharpe_diff(ports[m], ports["naive mean"], reps=2000)
                 rows.append(dict(split=y, statistic=m, versus="naive mean", sharpe_diff=obs,
@@ -261,7 +272,8 @@ def rolling(wide, fac, cov, length=120, step=12):
             continue
         X = P.to_numpy()
         res = compute_stats(X, F, cov)
-        row = dict(start=str(s), end=str(e), n=X.shape[0], p=X.shape[1], K_hat=res["FarmTest (latent)"].extras["K"])
+        row = dict(start=str(s), end=str(e), n=X.shape[0], p=X.shape[1], K_hat=res["FarmTest (latent)"].extras["K"],
+                   SA_flagged=res["SA-FarmTest"].extras["n_flagged"])
         for m, r in res.items():
             row[m] = int(apply_procedure("BH", r.T, ALPHA).sum())
         rows.append(row)

@@ -38,5 +38,9 @@
   "median_excess_kurtosis": 4.596054854132321,
   "share_kurtosis_gt_3": 0.7088607594936709,
   "median_abs_skew": 0.6600830391627122,
+  "sa_n_flagged": 0,
+  "sa_flagged": [],
+  "sa_js_weight_octile": 0.09996766741046903,
+  "median_abs_octile_skew_resid": 0.03308369155717707,
   "cov_method": "shrink"
 }

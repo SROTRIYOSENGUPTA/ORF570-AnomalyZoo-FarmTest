@@ -10,6 +10,7 @@ from .teststats import (
     naive_t,
     ols_alpha_t,
     pca_adjusted_t,
+    sa_farm_latent,
 )
 
 __all__ = [
@@ -26,5 +27,6 @@ __all__ = [
     "naive_t",
     "ols_alpha_t",
     "pca_adjusted_t",
+    "sa_farm_latent",
 ]
 __version__ = "0.1.0"

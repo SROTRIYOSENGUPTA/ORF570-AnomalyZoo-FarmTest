@@ -4,6 +4,7 @@ Usage
 -----
     uv run python scripts/run_simulation.py --reps 200
     uv run python scripts/run_simulation.py --variance-ablation --reps 100
+    uv run python scripts/run_simulation.py --delta-sensitivity --reps 100
 
 Writes ``results/simulation/reps.csv`` (one row per rep x method) and
 ``results/simulation/summary.csv`` (FDR = mean FDP, sd of FDP, power).
@@ -36,6 +37,7 @@ from zoofdr.teststats import (  # noqa: E402
     naive_t,
     ols_alpha_t,
     pca_adjusted_t,
+    sa_farm_latent,
 )
 
 ALPHA = 0.05
@@ -61,6 +63,7 @@ def methods_for(d, design):
         ("huber + BH", lambda: get("huber", lambda: huber_t(X)), "BH"),
         ("PCA-adjusted + BH", lambda: get("pca", lambda: pca_adjusted_t(X)), "BH"),
         ("FarmTest (latent) + BH", lambda: get("farm", lambda: farm_latent(X, cov_method="shrink")), "BH"),
+        ("SA-FarmTest (skew-adaptive) + BH", lambda: get("sa", lambda: sa_farm_latent(X)), "BH"),
         ("FarmTest (latent, Huber cov) + BH", lambda: get("farm_h", lambda: farm_latent(X, cov_method="huber")), "BH"),
         ("FarmTest (latent, residual scale) + BH",
          lambda: get("farm_r", lambda: farm_latent(X, scale="residual")), "BH"),
@@ -90,10 +93,38 @@ def run_config(args):
                     design=design, noise=noise, n=n, p=p, rep=r, method=label,
                     fdp=fdp, power=power, n_rej=int(rej.sum()),
                     K_hat=res.extras.get("K", np.nan),
+                    flag_rate=res.extras["n_flagged"] / d.X.shape[1] if "n_flagged" in res.extras else np.nan,
                     null_T_mean=float(null_T.mean()), null_T_sd=float(null_T.std()),
                 )
             )
     return rows
+
+
+# --- SA-FarmTest threshold sensitivity ---------------------------------------------
+
+DELTAS = (0.05, 0.10, 0.15, 0.20, 0.30)
+
+
+def run_delta_sensitivity(args):
+    """Everything in SA-FarmTest except the final switch is independent of
+    delta, so compute it once per dataset and apply every threshold."""
+    design, noise, n, p, reps, seed = args
+    rows = []
+    for r in range(reps):
+        rng = np.random.default_rng([seed, 77, r, DESIGNS.index(design), NOISES.index(noise), n, p])
+        d = simulate(n, p, design=design, noise=noise, rng=rng)
+        res = sa_farm_latent(d.X)
+        q = np.abs(res.extras["octile_skew_shrunk"])
+        for delta in DELTAS:
+            flag = q > delta
+            T = np.where(flag, res.extras["T_mean_hall"], res.extras["T_huber"])
+            fdp, power = fdp_and_power(apply_procedure("BH", T, ALPHA), d.nonnull)
+            rows.append(dict(design=design, noise=noise, n=n, p=p, rep=r, delta=delta, fdp=fdp, power=power,
+                             flag_rate=float(flag.mean()), null_T_sd=float(T[~d.nonnull].std())))
+    return rows
+
+
+DELTA_NOISES = ("t3", "contaminated", "lognormal", "mixed")
 
 
 # --- variance-estimator ablation -------------------------------------------------
@@ -151,13 +182,22 @@ def main():
     ap.add_argument("--seed", type=int, default=570)
     ap.add_argument("--workers", type=int, default=max(1, (os.cpu_count() or 2) - 1))
     ap.add_argument("--variance-ablation", action="store_true")
+    ap.add_argument("--delta-sensitivity", action="store_true")
     ap.add_argument("--out", type=Path, default=ROOT / "results" / "simulation")
     a = ap.parse_args()
     a.out.mkdir(parents=True, exist_ok=True)
     t0 = time.time()
 
     with ProcessPoolExecutor(a.workers) as ex:
-        if a.variance_ablation:
+        if a.delta_sensitivity:
+            jobs = [("pricing", nz, n, p, a.reps, a.seed) for nz in DELTA_NOISES for (n, p) in SHAPES]
+            rows = list(itertools.chain.from_iterable(ex.map(run_delta_sensitivity, jobs)))
+            df = pd.DataFrame(rows)
+            df.to_csv(a.out / "delta_sensitivity_reps.csv.gz", index=False)
+            s = summarise(df, ["design", "noise", "n", "p", "delta"])
+            s = s.merge(df.groupby(["design", "noise", "n", "p", "delta"]).flag_rate.mean().reset_index(), how="left")
+            s.to_csv(a.out / "delta_sensitivity_summary.csv", index=False)
+        elif a.variance_ablation:
             jobs = [(nz, n, p, a.reps, a.seed) for nz in NOISES for (n, p) in SHAPES]
             rows = list(itertools.chain.from_iterable(ex.map(run_variance_ablation, jobs)))
             df = pd.DataFrame(rows)
@@ -173,6 +213,8 @@ def main():
             k = df.dropna(subset=["K_hat"]).groupby(["design", "noise", "n", "p", "method"]).K_hat.agg(
                 lambda x: float(np.mean(x == 3)))
             s = s.merge(k.rename("P(K_hat=3)").reset_index(), how="left")
+            fr = df.dropna(subset=["flag_rate"]).groupby(["design", "noise", "n", "p", "method"]).flag_rate.mean()
+            s = s.merge(fr.reset_index(), how="left")
             s.to_csv(a.out / "summary.csv", index=False)
     with pd.option_context("display.width", 200, "display.max_rows", 500):
         print(s.round(3).to_string(index=False))

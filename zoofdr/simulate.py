@@ -20,7 +20,7 @@ from dataclasses import dataclass
 
 import numpy as np
 
-NOISES = ("gaussian", "t3", "lognormal", "contaminated")
+NOISES = ("gaussian", "t3", "lognormal", "contaminated", "mixed")
 
 
 def draw_noise(rng: np.random.Generator, kind: str, size: tuple[int, int]) -> np.ndarray:
@@ -42,6 +42,16 @@ def draw_noise(rng: np.random.Generator, kind: str, size: tuple[int, int]) -> np
         wide = rng.random(size) < 0.02
         z = rng.standard_normal(size) * np.where(wide, 10.0, 1.0)
         return z / np.sqrt(0.98 + 0.02 * 100.0)
+    if kind == "mixed":
+        # Heterogeneous panel: each asset is right-skewed, left-skewed or
+        # symmetric-with-outliers (one third each), as real anomalies are.
+        n, p = size
+        group = rng.integers(0, 3, p)
+        out = np.empty(size)
+        for g, base, sign in ((0, "lognormal", 1.0), (1, "lognormal", -1.0), (2, "contaminated", 1.0)):
+            cols = group == g
+            out[:, cols] = sign * draw_noise(rng, base, (n, int(cols.sum())))
+        return out
     raise ValueError(f"unknown noise {kind!r}")
 
 

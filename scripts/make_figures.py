@@ -26,13 +26,13 @@ INK, INK2, GRID, SURFACE = "#0b0b0b", "#52514e", "#e4e3df", "#fcfcfb"
 
 SIM_METHODS = {
     "naive + BH": PALETTE[0],
-    "naive + BY": PALETTE[7],
     "huber + BH": PALETTE[3],
     "PCA-adjusted + BH": PALETTE[2],
     "FarmTest (latent) + BH": PALETTE[1],
     "OLS observed (all factors) + BH": PALETTE[6],
     "OLS observed (1 of 3 factors) + BH": PALETTE[4],
     "FarmTest (latent, residual scale) + BH": PALETTE[5],
+    "SA-FarmTest (skew-adaptive) + BH": PALETTE[7],
 }
 EMP_METHODS = {
     "naive mean": PALETTE[0],
@@ -62,10 +62,10 @@ def save(fig, name):
 
 
 def sim_metric_grid(summary: pd.DataFrame, design: str, metric: str, ref: float | None, fname: str, xlabel: str):
-    noises = ["gaussian", "t3", "lognormal", "contaminated"]
+    noises = ["gaussian", "t3", "contaminated", "lognormal", "mixed"]
     shapes = [(120, 200), (360, 400)]
     methods = [m for m in SIM_METHODS if m in set(summary[summary.design == design].method)]
-    fig, axes = plt.subplots(1, 4, figsize=(14, 3.6), sharey=True)
+    fig, axes = plt.subplots(1, 5, figsize=(17, 3.8), sharey=True)
     for ax, noise in zip(axes, noises):
         sub = summary[(summary.design == design) & (summary.noise == noise)]
         y = np.arange(len(methods))[::-1]
@@ -105,9 +105,10 @@ def sim_metric_grid(summary: pd.DataFrame, design: str, metric: str, ref: float 
 
 
 def fdp_dispersion(reps: pd.DataFrame):
-    methods = ["naive + BH", "huber + BH", "PCA-adjusted + BH", "FarmTest (latent) + BH"]
-    fig, axes = plt.subplots(1, 4, figsize=(14, 3.2), sharey=True)
-    for ax, noise in zip(axes, ["gaussian", "t3", "lognormal", "contaminated"]):
+    methods = ["naive + BH", "huber + BH", "PCA-adjusted + BH", "FarmTest (latent) + BH",
+               "SA-FarmTest (skew-adaptive) + BH"]
+    fig, axes = plt.subplots(1, 5, figsize=(17, 3.4), sharey=True)
+    for ax, noise in zip(axes, ["gaussian", "t3", "contaminated", "lognormal", "mixed"]):
         sub = reps[(reps.design == "dependence") & (reps.noise == noise) & (reps.n == 120) & (reps.p == 200)]
         data = [sub[sub.method == m].fdp.to_numpy() for m in methods]
         bp = ax.boxplot(data, orientation="horizontal", widths=0.55, patch_artist=True, showfliers=True,
@@ -132,7 +133,7 @@ def variance_ablation(v: pd.DataFrame):
     modes = list(dict.fromkeys(v.variance))
     colors = [PALETTE[7], PALETTE[3], PALETTE[0], PALETTE[1]]
     fig, axes = plt.subplots(1, 2, figsize=(12, 3.4))
-    short = {"gaussian": "Gauss", "t3": "t3", "lognormal": "lognorm", "contaminated": "contam."}
+    short = {"gaussian": "Gauss", "t3": "t3", "lognormal": "lognorm", "contaminated": "contam.", "mixed": "mixed"}
     labels = [f"{short[r.noise]}\n{r.n}x{r.p}" for r in v.drop_duplicates(["noise", "n", "p"]).itertuples()]
     x = np.arange(len(labels))
     w = 0.2
@@ -153,6 +154,48 @@ def variance_ablation(v: pd.DataFrame):
                  x=0.01, ha="left", fontweight="bold")
     fig.tight_layout()
     save(fig, "fig4_variance_ablation.png")
+
+
+def delta_sensitivity(d: pd.DataFrame):
+    cells = [("lognormal", PALETTE[7]), ("mixed", PALETTE[1]), ("contaminated", PALETTE[2]), ("t3", PALETTE[0])]
+    fig, axes = plt.subplots(1, 3, figsize=(13, 3.4))
+    for ax, metric, ref, lab in [(axes[0], "FDR", 0.05, "FDR (BH 5%)"), (axes[1], "power", None, "power"),
+                                 (axes[2], "flag_rate", None, "share of assets flagged")]:
+        for noise, c in cells:
+            for (n, p), ls in [((120, 200), "--"), ((360, 400), "-")]:
+                s = d[(d.design == "pricing") & (d.noise == noise) & (d.n == n)].sort_values("delta")
+                ax.plot(s.delta, s[metric], ls, color=c, marker="o", ms=4, lw=1.6,
+                        label=f"{noise}, n={n}" if metric == "FDR" else None)
+        if ref is not None:
+            ax.axhline(ref, color=INK2, lw=1, ls=":")
+        ax.axvline(0.15, color=INK2, lw=0.8)
+        ax.set_xlabel("threshold delta on |shrunk octile skewness|")
+        ax.set_ylabel(lab)
+    axes[0].legend(fontsize=7, ncol=2)
+    fig.suptitle("SA-FarmTest threshold sensitivity, asset-pricing design (solid n=360, dashed n=120, default 0.15)",
+                 x=0.01, ha="left", fontweight="bold")
+    fig.tight_layout()
+    save(fig, "fig10_delta_sensitivity.png")
+
+
+def skew_diagnostic(per: pd.DataFrame):
+    fig, ax = plt.subplots(figsize=(6.6, 4.4))
+    ax.axvspan(-0.15, 0.15, color=GRID, alpha=0.6, lw=0)
+    ax.scatter(per["octile_skew_resid"], per["skew"], s=22, color=PALETTE[0], edgecolors=SURFACE, linewidths=1,
+               zorder=3, label="anomaly residuals (raw octile skew)")
+    ax.scatter(per["octile_skew_shrunk"], per["skew"], s=10, color=PALETTE[1], zorder=3,
+               label="after James-Stein shrinkage")
+    ax.axvline(0.52, color=PALETTE[7], lw=1.5, ls="--")
+    ax.text(0.50, ax.get_ylim()[1] * 0.85, "simulated skewed noise\n(log-normal), octile 0.52", color=INK2,
+            fontsize=7.5, ha="right")
+    ax.text(0.0, ax.get_ylim()[0] * 0.9, "no-switch band |q| < 0.15", color=INK2, fontsize=7.5, ha="center")
+    ax.set_xlim(-0.3, 0.6)
+    ax.set_xlabel("octile skewness of de-factored residuals")
+    ax.set_ylabel("moment skewness of raw returns")
+    ax.set_title("Anomaly skewness lives in the tails, not the body")
+    ax.legend(fontsize=7.5, loc="lower right")
+    fig.tight_layout()
+    save(fig, "fig9_skew_diagnostic.png")
 
 
 def tails_and_scree(per: pd.DataFrame, summ: dict):
@@ -262,6 +305,8 @@ def main():
             sim_metric_grid(s, design, "FDR", 0.05, f"fig1_{design}_fdr.png", "FDR (mean FDP)")
             sim_metric_grid(s, design, "power", None, f"fig2_{design}_power.png", "power")
         fdp_dispersion(pd.read_csv(sim / "reps.csv.gz"))
+    if (sim / "delta_sensitivity_summary.csv").exists():
+        delta_sensitivity(pd.read_csv(sim / "delta_sensitivity_summary.csv"))
     if (sim / "variance_ablation_summary.csv").exists():
         variance_ablation(pd.read_csv(sim / "variance_ablation_summary.csv"))
     emp = RES / "empirical"
@@ -271,6 +316,8 @@ def main():
             per[c] = per[c].astype(bool)
         summ = json.loads((emp / "full_summary.json").read_text())
         tails_and_scree(per, summ)
+        if "octile_skew_resid" in per.columns:
+            skew_diagnostic(per)
         t_scatter(per)
     if (emp / "holdout_splits.csv").exists():
         holdout_figure(pd.read_csv(emp / "holdout_splits.csv"), pd.read_csv(emp / "holdout_splits_sharpe_tests.csv"))
