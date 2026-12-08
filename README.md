@@ -37,19 +37,34 @@ The full write-up, with every number and figure, is in
 ## Method in one paragraph
 
 Model the T × p panel of anomaly returns as `X_t = α + B(λ + f_t) + ε_t`,
-with sparse α. Estimate each mean with a **tuning-free adaptive Huber**
-M-estimator, where τ solves Σ min(r², τ²)/τ² = log(np). Estimate the
-covariance robustly (element-wise Huber, or element-wise truncation). Take
-loadings `B̂` from its top-K eigenvectors, with K from the eigenvalue-ratio
-estimator. Recover `λ + f̄` by a **Huber cross-sectional regression** of the
-means on `B̂`, so the few large alphas do not contaminate it. Then
-`T_j = √n (μ̂_j − b̂_j′ f̄) / σ̂_j`, followed by Benjamini–Hochberg. Two
-calibration details were needed, and both were found and verified by
-simulation:
-- the scale uses the plain residual variance, because Huber second moments
-  are biased downward under heavy tails;
-- the standard error carries a `(1 + f̄′ S_f⁻¹ f̄)` correction for
-  loading-estimation error when factors earn premia.
+with sparse α. The steps:
+1. Estimate a robust covariance by element-wise truncation and take
+   loadings `B̂` from its top-K eigenvectors, with K from the
+   eigenvalue-ratio estimator.
+2. De-factor the data with cross-sectional regressions on `B̂`.
+3. Estimate each de-factored mean with a **tuning-free adaptive Huber**
+   M-estimator, where τ solves Σ min(r², τ²)/τ² = log(np).
+4. Recover `λ + f̄` by a **Huber cross-sectional regression** of those means
+   on `B̂`, so the few large alphas do not contaminate it.
+5. Test `T_j = (m̂_j − b̂_j′ f̂) / se_j` with Benjamini–Hochberg.
+
+The simulation study shows two calibration details are essential:
+- `se_j` must be the **Huber sandwich variance** of the de-factored series.
+  Huber second moments, or `Σ̂_jj − ‖b̂_j‖²`, over-disperse the null and
+  multiply the FDR, while the plain residual variance is valid but wastes
+  all the power robustness buys.
+- `se_j` needs a **`(1 + f̂′S_f⁻¹f̂)` correction** for loading-estimation
+  error when factors earn premia.
+
+## Headline results
+
+| | |
+|---|---|
+| Simulation, priced factors | naive BH: **95% FDR**; omitting 2 of 3 observed factors: 77–94% FDR; FarmTest: 5–9% |
+| Simulation, gross outliers, n = 120 | power **0.99** (FarmTest) vs 0.77 (least-squares factor adjustment) vs 0.12 (naive) |
+| Anomaly zoo, 1975–2025 | alpha vs latent factors: **90 / 158** (naive means 119, FF6 alphas 123) |
+| Discover 1975–2004 → hold out 2005–2025 | FarmTest-selected portfolio Sharpe **+0.64 over naive** (bootstrap *p* = 0.012), from lower volatility |
+| Known failure mode | strongly skewed noise: every latent-adjusted test over-rejects at n ≤ 360 |
 
 ## Repository layout
 
@@ -67,7 +82,7 @@ scripts/
   make_figures.py        every figure in figures/
 results/                 CSV/JSON outputs that the report cites
 figures/                 PNG figures
-tests/                   pytest suite (19 tests)
+tests/                   pytest suite (21 tests)
 ```
 
 ## Reproducing

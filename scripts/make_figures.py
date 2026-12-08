@@ -64,7 +64,7 @@ def save(fig, name):
 def sim_metric_grid(summary: pd.DataFrame, design: str, metric: str, ref: float | None, fname: str, xlabel: str):
     noises = ["gaussian", "t3", "lognormal", "contaminated"]
     shapes = [(120, 200), (360, 400)]
-    methods = [m for m in SIM_METHODS if m in set(summary.method)]
+    methods = [m for m in SIM_METHODS if m in set(summary[summary.design == design].method)]
     fig, axes = plt.subplots(1, 4, figsize=(14, 3.6), sharey=True)
     for ax, noise in zip(axes, noises):
         sub = summary[(summary.design == design) & (summary.noise == noise)]
@@ -92,7 +92,12 @@ def sim_metric_grid(summary: pd.DataFrame, design: str, metric: str, ref: float 
             ax.set_xticklabels(["0", ".05", ".1", ".5", "1"])
         else:
             ax.set_xlim(-0.02, 1.02)
-    axes[0].legend(loc="lower left", bbox_to_anchor=(0, -0.42), ncol=2)
+    from matplotlib.lines import Line2D
+    size_handles = [
+        Line2D([], [], marker="o", ls="", mfc=SURFACE, mec=INK2, mew=1.8, ms=7, label="n=120, p=200 (open)"),
+        Line2D([], [], marker="D", ls="", mfc=INK2, mec=INK2, ms=6, label="n=360, p=400 (filled)"),
+    ]
+    axes[0].legend(handles=size_handles, loc="lower left", bbox_to_anchor=(0, -0.42), ncol=2)
     fig.suptitle(f"{'Dependence' if design == 'dependence' else 'Asset-pricing'} design: {xlabel}",
                  x=0.01, ha="left", fontweight="bold")
     fig.tight_layout()
@@ -105,7 +110,7 @@ def fdp_dispersion(reps: pd.DataFrame):
     for ax, noise in zip(axes, ["gaussian", "t3", "lognormal", "contaminated"]):
         sub = reps[(reps.design == "dependence") & (reps.noise == noise) & (reps.n == 120) & (reps.p == 200)]
         data = [sub[sub.method == m].fdp.to_numpy() for m in methods]
-        bp = ax.boxplot(data, vert=False, widths=0.55, patch_artist=True, showfliers=True,
+        bp = ax.boxplot(data, orientation="horizontal", widths=0.55, patch_artist=True, showfliers=True,
                         flierprops=dict(marker="o", markersize=3, markeredgecolor=INK2, alpha=0.5),
                         medianprops=dict(color=INK, lw=1.5))
         for patch, m in zip(bp["boxes"], methods):
@@ -127,7 +132,8 @@ def variance_ablation(v: pd.DataFrame):
     modes = list(dict.fromkeys(v.variance))
     colors = [PALETTE[7], PALETTE[3], PALETTE[0], PALETTE[1]]
     fig, axes = plt.subplots(1, 2, figsize=(12, 3.4))
-    labels = [f"{r.noise}\nn={r.n}, p={r.p}" for r in v.drop_duplicates(["noise", "n", "p"]).itertuples()]
+    short = {"gaussian": "Gauss", "t3": "t3", "lognormal": "lognorm", "contaminated": "contam."}
+    labels = [f"{short[r.noise]}\n{r.n}x{r.p}" for r in v.drop_duplicates(["noise", "n", "p"]).itertuples()]
     x = np.arange(len(labels))
     w = 0.2
     for ax, metric, ref, xl in [(axes[0], "null_T_sd", 1.0, "SD of null test statistics"),
